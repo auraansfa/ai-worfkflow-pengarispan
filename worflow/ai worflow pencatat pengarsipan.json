@@ -1,0 +1,619 @@
+{
+  "name": "ai worflow pencatat pengarsipan",
+  "nodes": [
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "='{{ $('Cari folder box').item.json.id }}' in parents and name = '{{ $json.name }}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+        "filter": {
+          "whatToSearch": "all"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [192, 672],
+      "id": "",
+      "name": "Cari folder dalam",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 3000,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "='1UtyVDX13o6bL_n4fEVGO5vf9Tv8D0Npn' in parents and name = '237-01-02' and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+        "limit": 1,
+        "filter": {
+          "whatToSearch": "folders",
+          "includeTrashed": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [-32, 672],
+      "id": "",
+      "name": "Cari folder box",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "='{{ $json.id }}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false",
+        "returnAll": true,
+        "filter": {
+          "whatToSearch": "folders",
+          "includeTrashed": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [544, 640],
+      "id": "",
+      "name": "Cari folder pelanggan",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account 2"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [-288, 480],
+      "id": "",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Gabungkan teks OCR semua file dalam 1 folder -> 1 panggilan AI per folder\n// VERSI AMAN: identitas pelanggan DISAMARKAN secara lokal sebelum teks dikirim ke AI.\n//   json.text      = teks yang sudah disamarkan  -> HANYA ini yang dikirim ke AI Agent\n//   json.text_raw  = teks asli (tidak pernah dikirim ke AI) -> dipakai node \"Code in JavaScript\"\nconst files = $('OCR - Ambil teks').all();\nlet names = [];\ntry { names = $('Search files and folders1').all().map(i => i.json.name || ''); } catch (e) {}\n\nconst n = Math.max(files.length, 1);\nconst CAP = Math.max(1500, Math.floor(26000 / n)); // jatah karakter per file, supaya 1 file panjang (mis. SPJBTL) tidak menghabiskan jatah file lain\nconst rapikan = (s) => String(s || '').replace(/\\r/g, '').replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();\n\n// Perbaiki salah baca OCR yang umum di antara angka: O->0, I/l/|->1\nconst normAngka = (s) => String(s)\n  .replace(/(?<=\\d)[Oo](?=[\\d Oo])/g, '0')\n  .replace(/(?<=\\d)[Il|](?=[\\d Il|])/g, '1');\n\n// Regex angka berawalan \"prefix\" dengan panjang total \"len\", toleran spasi/titik/strip di antara digit\nfunction polaAngka(prefix, len) {\n  const sep = '[ .\\\\-]?';\n  return new RegExp('(?<!\\\\d)' + prefix.split('').join(sep) + '(?:' + sep + '\\\\d){' + (len - prefix.length) + '}(?!\\\\d)', 'g');\n}\nfunction cariAngka(text, prefix, len) {\n  const out = [];\n  for (const m of normAngka(text).matchAll(polaAngka(prefix, len))) {\n    const d = m[0].replace(/\\D/g, '');\n    if (d.length === len && !out.includes(d)) out.push(d);\n  }\n  return out;\n}\n\n// ---------- 1) Teks asli + kandidat identitas (semua dikerjakan lokal di n8n) ----------\nconst bagian = [];\nlet kosong = 0, totalChar = 0;\nconst semua = [];\n\nfiles.forEach((it, i) => {\n  const t = rapikan(it.json.text);\n  totalChar += t.length;\n  if (t.length < 50) kosong++;\n  semua.push(t);\n  let isi = t;\n  if (t.length > CAP) {\n    const h = Math.floor(CAP * 0.75), e = CAP - h;\n    isi = t.slice(0, h) + '\\n[...dipotong...]\\n' + t.slice(-e);\n  }\n  bagian.push('=== FILE ' + (i + 1) + (names[i] ? ' (' + names[i] + ')' : '') + ' ===\\n' + isi);\n});\n\nconst gabungan = semua.join('\\n\\n');\nconst kandAgenda = cariAngka(gabungan, '53851', 18);\n// buang \"IDPEL\" palsu yang sebenarnya 12 digit pertama dari NO AGENDA yang tertulis dengan spasi\nconst kandIdpel = cariAngka(gabungan, '53851', 12).filter(x => !kandAgenda.some(a => a.startsWith(x)));\n\nconst kandNama = [];\n// OCR sering menggabung beberapa kolom dalam 1 baris (mis. \"Nama : RONALD Alamat : JL... Telp/HP ...\").\n// Potong nilai nama begitu bertemu label kolom berikutnya.\nconst BATAS_NAMA = /\\s+(?:alamat|almt|jl\\.?|jln\\.?|jalan|gg\\.?|gang|kp\\.?|kampung|dusun|desa|kel\\.?|kelurahan|kec\\.?|kecamatan|kab\\.?|kota|rt|rw|telp\\.?|tlp\\.?|telepon|no\\.?\\s*(?:hp|telp|tlp|ktp|identitas|agenda|pelanggan)|hp|nik|npwp|idpel|id\\s*pel|tempat|tgl\\.?|tanggal|pekerjaan|jenis\\s+kelamin|agama|daya|tarif|email)\\b.*$/i;\nfor (const m of gabungan.matchAll(/nama(?:\\s+(?:pelanggan|lengkap|pemohon))?\\s*[:;]\\s*([^\\n]{3,80})/gi)) {\n  let mentah = m[1].split(/[:;]/)[0];          // berhenti di titik dua / titik koma berikutnya\n  mentah = mentah.replace(BATAS_NAMA, '');       // buang label kolom berikutnya + isinya\n  const v = mentah.replace(/[^A-Za-z .,'\\-]/g, '').replace(/\\s+/g, ' ').trim().toUpperCase();\n  if (v.replace(/[^A-Z]/g, '').length >= 3 && !kandNama.includes(v)) kandNama.push(v);\n  if (kandNama.length >= 5) break;\n}\nconst petunjuk = [\n  '=== PETUNJUK OTOMATIS (hasil pencarian pola pada teks OCR; verifikasi dengan teks dokumen) ===',\n  'Kandidat IDPEL (12 digit): ' + (kandIdpel.join(', ') || '-'),\n  'Kandidat NO AGENDA (18 digit): ' + (kandAgenda.join(', ') || '-'),\n  'Kandidat NAMA: ' + (kandNama.join(' | ') || '-'),\n  kosong ? 'PERINGATAN: ' + kosong + ' dari ' + files.length + ' file hasil OCR-nya kosong.' : ''\n].filter(Boolean).join('\\n');\n\nconst textRaw = petunjuk + '\\n\\n' + bagian.join('\\n\\n');\n\n// ---------- 2) Penyamaran identitas sebelum ke AI ----------\nconst esc = (s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n// pola nama (kandidat dari regex) yang dicari di seluruh teks, toleran spasi ganda\nconst polaNamaGlobal = kandNama\n  .map(v => v.trim()).filter(v => v.length >= 3)\n  .map(v => new RegExp('\\\\b' + v.split(/\\s+/).map(esc).join('\\\\s+') + '\\\\b', 'gi'));\n\nfunction samarkan(s) {\n  let x = normAngka(String(s || ''));\n  // nomor (urutan penting: yang paling spesifik dulu)\n  x = x.replace(polaAngka('53851', 18), '[NO_AGENDA]');\n  x = x.replace(polaAngka('53851', 12), '[IDPEL]');\n  x = x.replace(/(?<!\\d)\\d(?:[ .\\-]?\\d){14,15}(?!\\d)/g, '[NIK_NPWP]');             // NIK 16 digit / NPWP 15 digit\n  x = x.replace(/(?<!\\d)(?:\\+?62|0)[ .\\-]?8(?:[ .\\-]?\\d){8,11}(?!\\d)/g, '[TELEPON]');\n  x = x.replace(/[\\w.+\\-]+@[\\w\\-]+(?:\\.[\\w\\-]+)+/g, '[EMAIL]');\n  x = x.replace(/(?<!\\d)\\d{9,}(?!\\d)/g, '[ANGKA]');                                // sisa angka panjang apa pun\n  // isian berlabel: label dipertahankan (supaya jenis dokumen tetap terbaca), nilainya dibuang\n  x = x.replace(/(\\bnama(?:\\s+(?:pelanggan|lengkap|pemohon|pemilik|ibu(?:\\s+kandung)?|penanggung\\s+jawab))?\\s*[:;]\\s*)[^\\n]+/gi, '$1[NAMA]');\n  x = x.replace(/(\\balamat(?:\\s+\\w+){0,2}?\\s*[:;]\\s*)[^\\n]+/gi, '$1[ALAMAT]');\n  x = x.replace(/(\\b(?:tempat\\s*\\/?\\s*tgl\\.?\\s*lahir|tempat\\s+lahir|tgl\\.?\\s*lahir|tanggal\\s+lahir)\\s*[:;]\\s*)[^\\n]+/gi, '$1[TTL]');\n  x = x.replace(/\\b(?:jl|jln|jalan|gg|gang|kp|kampung|dusun|dsn|desa|kel|kelurahan|kec|kecamatan)\\b\\.?[^\\n]*/gi, '[ALAMAT]');\n  x = x.replace(/\\bRT\\.?\\s*\\d+\\s*\\/?\\s*RW\\.?\\s*\\d+/gi, '[ALAMAT]');\n  x = x.replace(/(\\bRT\\s*\\/\\s*RW\\s*[:;]\\s*)[^\\n]+/gi, '$1[ALAMAT]');\n  // nama yang terdeteksi, di mana pun muncul (tanda tangan, badan surat, nama file)\n  for (const re of polaNamaGlobal) x = x.replace(re, '[NAMA]');\n  return x;\n}\n\nconst bagianAman = [];\nfiles.forEach((it, i) => {\n  let isi = samarkan(rapikan(it.json.text));\n  if (isi.length > CAP) {\n    const h = Math.floor(CAP * 0.75), e = CAP - h;\n    isi = isi.slice(0, h) + '\\n[...dipotong...]\\n' + isi.slice(-e);\n  }\n  bagianAman.push('=== FILE ' + (i + 1) + (names[i] ? ' (' + samarkan(names[i]) + ')' : '') + ' ===\\n' + isi);\n});\n\nconst infoAman = [\n  '=== INFO: data identitas pelanggan SUDAH DISAMARKAN ===',\n  'Token: [IDPEL] [NO_AGENDA] [NIK_NPWP] [NAMA] [ALAMAT] [TTL] [TELEPON] [EMAIL] [ANGKA]. Token berarti datanya ada di dokumen asli tetapi disembunyikan.',\n  kosong ? 'PERINGATAN: ' + kosong + ' dari ' + files.length + ' file hasil OCR-nya kosong.' : ''\n].filter(Boolean).join('\\n');\n\nconst textAman = infoAman + '\\n\\n' + bagianAman.join('\\n\\n');\n\nreturn [{\n  json: {\n    text: textAman,        // -> AI Agent (sudah disamarkan)\n    text_raw: textRaw,     // -> hanya dipakai lokal oleh node \"Code in JavaScript\"\n    ocr_files: files.length,\n    ocr_kosong: kosong,\n    ocr_chars: totalChar,\n    jumlah_disamarkan: (textAman.match(/\\[[A-Z_]+\\]/g) || []).length,\n    kand_idpel: kandIdpel,\n    kand_agenda: kandAgenda,\n    kand_nama: kandNama\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1968, 752],
+      "id": "",
+      "name": "Gabung teks"
+    },
+    {
+      "parameters": {
+        "chatId": "",
+        "text": "={{ $json.pesan }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1248, 480],
+      "id": "",
+      "name": "Notifikasi Telegram",
+      "webhookId": "",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Dijalankan sekali setelah SEMUA folder selesai\nconst jumlah = $input.all().length;\nconst waktu = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });\n\n// Periksa hasil tiap folder: mana yang IDPEL / NO AGENDA / NAMA-nya kosong\nconst cek = [];\nfor (let i = 0; i < 500; i++) {\n  let items;\n  try { items = $('Code in JavaScript').all(0, i); } catch (e) { break; }\n  if (!items || !items.length) break;\n  const r = items[0].json.row;\n  if (!r) continue;\n  const kosong = [];\n  if (!r[3]) kosong.push('IDPEL');\n  if (!r[4]) kosong.push('NAMA');\n  if (!r[5]) kosong.push('NO AGENDA');\n  if (kosong.length) cek.push('Folder ' + r[14] + ': ' + kosong.join(', ') + ' kosong');\n}\n\nconst baris = [\n  '✅ Workflow PKL selesai',\n  'Folder diproses: ' + jumlah,\n  cek.length ? 'Perlu dicek manual (' + cek.length + '):\\n' + cek.join('\\n') : 'Semua IDPEL, nama, dan no agenda terisi.',\n  'Waktu selesai: ' + waktu\n];\nreturn [{ json: { pesan: baris.join('\\n').slice(0, 3800) } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1008, 480],
+      "id": "",
+      "name": "Ringkasan selesai"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== PENGATURAN TES =====\nconst ULANG = []; // proses ulang HANYA folder bernomor ini. Kosongkan ([]) untuk pakai MULAI/JUMLAH di bawah\nconst MULAI = 28 ;     // nomor folder pertama yang diproses (dipakai jika ULANG kosong)\nconst JUMLAH = 5;  // berapa folder diproses (dipakai jika ULANG kosong)\n\nconst items = $input.all().filter(i => /^\\d+$/.test(String(i.json.name).trim()));\nitems.sort((a, b) => (parseInt(a.json.name) || 0) - (parseInt(b.json.name) || 0));\nif (ULANG.length) return items.filter(i => ULANG.includes(parseInt(i.json.name)));\nreturn items.filter(i => (parseInt(i.json.name) || 0) >= MULAI).slice(0, JUMLAH);\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [704, 624],
+      "id": "",
+      "name": "Urutkan folder"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 0
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1728, 752],
+      "id": "",
+      "name": "OCR - Hapus file sementara",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 0
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1488, 752],
+      "id": "",
+      "name": "OCR - Ambil teks",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleDriveOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: 'ocr-temp-' + $json.id }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 0
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1248, 752],
+      "id": "",
+      "name": "OCR - Salin jadi Google Doc",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ values: [ $json.row ] }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [3056, 752],
+      "id": "",
+      "name": "Tulis ke Google Sheets",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ambil teks balasan AI Agent dan ubah jadi object JSON asli\nconst KOSONG = () => ({\n  idpel: null, nama_pelanggan: null, no_agenda: null, jenis_transaksi: null,\n  bulan_tahun_agenda: null, kategori_ditemukan: [], dll_detail: ['TIDAK TERBACA']\n});\n\nreturn $input.all().map(item => {\n  let raw = String(item.json.output || item.json.text || '');\n  raw = raw.replace(/```json|```/gi, '').trim();\n  // Model gratis sering menambah kalimat pembuka/penutup -> ambil hanya blok { ... }\n  const a = raw.indexOf('{'), b = raw.lastIndexOf('}');\n  if (a >= 0 && b > a) raw = raw.slice(a, b + 1);\n\n  let parsed = null;\n  for (const kandidat of [raw, raw.replace(/,\\s*([}\\]])/g, '$1')]) {\n    try { parsed = JSON.parse(kandidat); break; } catch (e) {}\n  }\n  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {\n    parsed = KOSONG();\n    parsed._parse_error = true;   // ditandai supaya kelihatan di kolom CATATAN, bukan diam-diam kosong\n  } else {\n    parsed._parse_error = false;\n  }\n  return { json: parsed };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2576, 752],
+      "id": "",
+      "name": "Parse AI Output"
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "searchMethod": "query",
+        "queryString": "='{{ $('Loop Over Items').first().json.id }}' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false",
+        "limit": 30,
+        "filter": {
+          "whatToSearch": "files",
+          "includeTrashed": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [1008, 752],
+      "id": "",
+      "name": "Search files and folders1",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 3000,
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "",
+          "name": "Google Drive account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [864, 624],
+      "id": "",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== PENGATURAN (ubah sesuai arsip fisik kamu) =====\nconst CFG = {\n  UP3: \"BOGOR\",\n  ULP: \"LEUWILIANG\",\n  GEDUNG: \"ULP LEUWILIANG\",\n  LANTAI: 1,\n  RUANGAN: \"RUANG AIL\",\n  BOX_NAME: $('Cari folder box').first().json.name, // otomatis dari nama folder box di Drive (RAK-SHAF-KOLOM)\n  START_NO: 281,          \n  START_ROW: 294,         // baris Google Sheets untuk folder bernomor 1 (baris 4-73 sudah terisi box 234-03-01)\n};\n\n// 17 kategori, urutan sama persis dengan kolom Q sampai AG\nconst CATEGORY_MAP = [\n  \"TUL I-11 / PDL\",\n  \"SPJBTL\",\n  \"TUL I-09 / Perintah Kerja\",\n  \"TUL I-10 / Berita Acara\",\n  \"TUL I-01 / Permohonan\",\n  \"TUL I-06 Bukti Bayar\",\n  \"NPWP\",\n  \"NIK/identitas\",\n  \"SPH (Angsuran)\",\n  \"TUL I-03 / SIP\",\n  \"Survei\",\n  \"SLO / JIL\",\n  \"Foto Diri KTP (SUBSIDI)\",\n  \"Foto KK (SUBSIDI)\",\n  \"Foto Lokasi (SUBSIDI)\",\n  \"Cetak Kompensasi UJL\",\n  \"Akta Jual Beli/SHM/dst\"\n];\n\nconst JENIS_VALID = [\"PASANG BARU\", \"PERUBAHAN TARIF\", \"PERUBAHAN DAYA\"];\nconst digits = (v) => String(v || \"\").replace(/\\D/g, \"\");\n\n// Semua hasil AI untuk 1 folder pelanggan (1 item = 1 file)\nconst items = $input.all();\n\nconst found = new Set();\nconst dllList = [];\nlet idpel = \"\", nama = \"\", noAgenda = \"\", jenis = \"\", tglAgenda = \"\";\n\nfor (const item of items) {\n  const d = item.json;\n  if (!idpel) { const x = digits(d.idpel); if (x.length === 12) idpel = x; }\n  if (!noAgenda) { const x = digits(d.no_agenda); if (x.length >= 15) noAgenda = x; }\n  if (!nama && d.nama_pelanggan && !/\\[[A-Z_]+\\]/.test(String(d.nama_pelanggan))) nama = String(d.nama_pelanggan).trim().toUpperCase();\n  if (!jenis && d.jenis_transaksi) {\n    const j = String(d.jenis_transaksi).trim().toUpperCase();\n    if (JENIS_VALID.includes(j)) jenis = j;\n  }\n  if (!tglAgenda) { const x = digits(d.bulan_tahun_agenda); if (x.length === 6) tglAgenda = x; }\n\n  (d.kategori_ditemukan || []).forEach(c => { if (CATEGORY_MAP.includes(c)) found.add(c); });\n  (d.dll_detail || []).forEach(x => {\n    if (x !== \"TIDAK TERBACA\" && !dllList.includes(x)) dllList.push(x);\n  });\n}\n\n// Cadangan: kalau AI tidak menemukan, pakai kandidat hasil pencarian pola di teks OCR (toleran spasi/titik)\nlet g = {};\ntry { g = $('Gabung teks').first().json; } catch (e) {}\nconst catatan = [];\nif (!idpel && (g.kand_idpel || []).length) { idpel = g.kand_idpel[0]; catatan.push('IDPEL dari pola OCR'); }\nif (!noAgenda && (g.kand_agenda || []).length) { noAgenda = g.kand_agenda[0]; catatan.push('NO AGENDA dari pola OCR'); }\nif (!nama && (g.kand_nama || []).length) { nama = g.kand_nama[0]; catatan.push('NAMA dari pola OCR (cek manual)'); }\n\n// JENIS TRANSAKSI tidak boleh kosong: cari kata kunci di teks OCR, kalau tidak ada pakai bawaan\nconst JENIS_DEFAULT = \"PASANG BARU\"; // <- ganti di sini kalau mau nilai bawaan lain\nif (!jenis) {\n  const tx = String(g.text_raw || g.text || '').toUpperCase().replace(/\\s+/g, ' ');\n  if (/PERUBAHAN\\s+DAYA/.test(tx)) jenis = \"PERUBAHAN DAYA\";\n  else if (/PERUBAHAN\\s+TARIF/.test(tx)) jenis = \"PERUBAHAN TARIF\";\n  else if (/PASANG\\s+BARU|PENYAMBUNGAN\\s+BARU/.test(tx)) jenis = \"PASANG BARU\";\n  else { jenis = JENIS_DEFAULT; catatan.push('JENIS TRANSAKSI diisi bawaan ' + JENIS_DEFAULT); }\n}\n\n// Catatan diagnosa: bedakan \"OCR gagal\" vs \"AI gagal\"\nif (g.ocr_kosong > 0) catatan.push('OCR kosong ' + g.ocr_kosong + '/' + g.ocr_files + ' file');\nif (items.some(it => it.json._parse_error)) catatan.push('Balasan AI bukan JSON valid');\nif (!idpel) catatan.push('IDPEL kosong');\nif (!noAgenda) catatan.push('NO AGENDA kosong');\nif (!nama) catatan.push('NAMA kosong');\nif (!tglAgenda) catatan.push('TGL AGENDA kosong');\nconst allDigits = String(g.text_raw || g.text || '').replace(/\\D/g, '');\nif (idpel && allDigits && !allDigits.includes(idpel)) catatan.push('IDPEL tidak ada di teks OCR (cek manual)');\nif (noAgenda && allDigits && !allDigits.includes(noAgenda)) catatan.push('NO AGENDA tidak ada di teks OCR (cek manual)');\n\nconst kategoriCols = CATEGORY_MAP.map(c => (found.has(c) ? \"V\" : \"\"));\nconst dllCols = [\"\", \"\", \"\"];\nconst total = kategoriCols.filter(v => v !== \"\").length + dllCols.filter(v => v !== \"\").length;\n\n// Nomor folder pelanggan (1, 2, 3, ...) = POS NOMOR\nconst folderName = $('Loop Over Items').first().json.name;\nconst parsed = parseInt(folderName);\nconst pos = Number.isFinite(parsed) ? parsed : $runIndex + 1;\nconst [rak, shaf, kolom] = CFG.BOX_NAME.split(\"-\").map(Number);\nconst no = CFG.START_NO + pos - 1;\n\n// Urutan = kolom A sampai AJ di Google Sheets\nconst row = [\n  no,                // A  NO\n  CFG.UP3,           // B  UP3\n  CFG.ULP,           // C  ULP\n  idpel,             // D  IDPEL\n  nama,              // E  NAMA PELANGGAN\n  noAgenda,          // F  NO AGENDA\n  jenis,             // G  JENIS TRANSAKSI\n  tglAgenda,         // H  BULAN TAHUN AGENDA (yymmdd)\n  CFG.GEDUNG,        // I  GEDUNG\n  CFG.LANTAI,        // J  LANTAI\n  CFG.RUANGAN,       // K  RUANGAN\n  rak,               // L  RAK\n  shaf,              // M  SHAF\n  kolom,             // N  KOLOM\n  pos,               // O  POS NOMOR (= nomor folder)\n  total,             // P  TOTAL DOKUMEN\n  ...kategoriCols,   // Q..AG  JENIS BERKAS\n  ...dllCols,        // AH..AJ DLL\n  catatan.join('; ') // AK  CATATAN (diagnosa otomatis)\n];\n\nconst sheetRow = CFG.START_ROW + pos - 1;\nreturn [{ json: { row, sheetRow } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2800, 752],
+      "id": "",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Kamu adalah asisten klasifikasi dokumen arsip PT PLN (Persero). Tugasmu: membaca hasil OCR dari SATU FOLDER pelanggan yang berisi beberapa file (teks tiap file dipisah penanda === FILE n ===), lalu:\n1. Mengidentifikasi jenis dokumen yang ada di dalam file ini (bisa lebih dari 1 jenis dalam 1 file).\n2. Mengekstrak data identitas pelanggan JIKA tersedia dalam file ini.\n\n## DAFTAR KATEGORI JENIS DOKUMEN (pilih HANYA dari daftar ini, jangan buat kategori baru)\n\n1. \"TUL I-11 / PDL\" — dokumen dengan stempel/kode \"TUL I-11\" atau berjudul terkait Perubahan/Pemutakhiran Data Langganan.\n2. \"SPJBTL\" — Surat Perjanjian Jual Beli Tenaga Listrik. Ciri: judul \"PERJANJIAN JUAL BELI TENAGA LISTRIK\" atau \"SPJBTL\", dokumen multi-halaman berisi Pasal 1, Pasal 2, dst, ditandatangani PIHAK PERTAMA (PLN) dan PIHAK KEDUA (pelanggan), ada nomor \"PJBTL-...\".\n3. \"TUL I-09 / Perintah Kerja\" — Ciri: judul \"PERINTAH KERJA\", stempel \"A4 TUL I-09\" di pojok kiri bawah, ada kolom checkbox jenis pekerjaan (Penyambungan baru, Perubahan Tarif, dll), nomor \"SPK.../...\" atau \"No Perintah Kerja\".\n4. \"TUL I-10 / Berita Acara\" — Ciri: judul mengandung \"BERITA ACARA\" untuk pemasangan/penyambungan, stempel \"A4 TUL I-10\", ada \"No Berita Acara: BA...\", bagian isian \"PELAKSANAAN\" dengan tabel Dipasang/Dibongkar.\n5. \"TUL I-01 / Permohonan\" — dokumen permohonan awal dari pelanggan, stempel \"TUL I-01\" atau judul \"PERMOHONAN\".\n6. \"TUL I-06 Bukti Bayar\" — kwitansi/struk pembayaran, stempel \"TUL I-06\", judul mengandung \"BUKTI PEMBAYARAN\" atau \"BUKTI PENERIMAAN UANG\".\n7. \"NPWP\" — kartu/dokumen NPWP (Nomor Pokok Wajib Pajak), biasanya hanya ada untuk pelanggan daya besar (>6600 VA).\n8. \"NIK/identitas\" — KTP atau kartu identitas resmi lainnya. Ciri: ada NIK 16 digit, foto, kolom Nama/Tempat-Tgl Lahir/Alamat. GUNAKAN kategori ini untuk KTP pelanggan biasa (BUKAN untuk kasus subsidi — lihat kategori 13).\n9. \"SPH (Angsuran)\" — Surat Pengakuan Hutang, dipakai kalau pelanggan bayar dengan cara dicicil/angsuran.\n10. \"TUL I-03 / SIP\" — Surat Izin Penyambungan / Jawaban Persetujuan pasang baru. Ciri: stempel \"A4 TUL I-03\", judul mengandung \"Jawaban persetujuan\" / \"PASANG BARU\", ada rincian biaya (Biaya Penyambungan, Biaya Token, dll).\n11. \"Survei\" — dokumen hasil survei lokasi sebelum pemasangan (biasanya berisi checklist kondisi lokasi/teknis, bisa dengan foto).\n12. \"SLO / JIL\" — Sertifikat Laik Operasi. Ciri: judul \"SERTIFIKAT LAIK OPERASI\", ada logo lembaga sertifikasi (mis. PT JAPINDO / lembaga inspeksi lain), \"Nomor Registrasi\", \"LAIK OPERASI\".\n13. \"Foto Diri KTP (SUBSIDI)\" — HANYA jika ada indikasi program SUBSIDI/bantuan pemerintah pada dokumen (misal disebutkan \"subsidi\", golongan daya 450VA/900VA bersubsidi dengan keterangan program bantuan) DAN isinya berupa foto orang memegang KTP. Kalau tidak ada indikasi subsidi, KTP biasa masuk kategori 8.\n14. \"Foto KK (SUBSIDI)\" — sama seperti di atas tapi untuk foto/scan Kartu Keluarga DALAM KONTEKS SUBSIDI. Kartu Keluarga TANPA konteks subsidi masuk ke kategori \"DLL\".\n15. \"Foto Lokasi (SUBSIDI)\" — foto lokasi/rumah pelanggan dalam konteks program subsidi.\n16. \"Cetak Kompensasi UJL\" — dokumen terkait kompensasi Uang Jaminan Langganan.\n17. \"Akta Jual Beli/SHM/dst\" — dokumen bukti kepemilikan properti (Akta Jual Beli, SHM, HGB, Surat Ahli Waris, Surat Perjanjian kepemilikan).\n\nJika sebuah dokumen dalam file TIDAK cocok dengan kategori manapun di atas (contoh: Surat Pernyataan kesanggupan urus SLO, Checklist QCC, Kartu Keluarga tanpa konteks subsidi, dll), masukkan namanya ke daftar \"dll_detail\", JANGAN dipaksakan ke salah satu 17 kategori di atas.\n\n## CATATAN PENTING\n- Teks di bawah adalah gabungan SEMUA file milik 1 pelanggan. Gabungkan hasil dari semua file: \"kategori_ditemukan\" dan \"dll_detail\" harus mencakup semua dokumen dari semua file, dan data identitas diambil dari file mana pun yang memuatnya.\n- 1 file PDF bisa berisi LEBIH DARI SATU dokumen sekaligus (misal Berita Acara + Checklist QCC dalam 1 file scan, atau KK + SLO + KTP digabung). Deteksi SEMUA jenis dokumen yang ada, jangan hanya yang pertama.\n- Data identitas pelanggan (idpel, nama, no_agenda, dst) sering berulang di banyak file berbeda. Kalau di file ini tidak ada data itu, isi null — jangan mengarang.\n- Kalau teks hasil OCR rusak/tidak terbaca sama sekali, tetap kembalikan JSON dengan kategori \"TIDAK TERBACA\" di dll_detail dan field identitas null, JANGAN mengarang isi dokumen.\n- Abaikan tulisan tangan yang tidak terbaca jelas (misalnya stand meter, catatan teknis manual) — itu di luar scope tugas ini.\n\n## ATURAN ISIAN DATA IDENTITAS\n- \"idpel\": ID Pelanggan, tepat 12 digit angka, biasanya diawali 53851. Tulis angka saja tanpa spasi atau titik.\n- \"no_agenda\": Nomor Agenda, 18 digit angka, biasanya diawali 53851 (contoh bentuk: 538510512508217117). Tulis angka saja.\n- \"nama_pelanggan\": nama pelanggan sesuai dokumen, huruf kapital.\n- \"jenis_transaksi\": HANYA salah satu dari \"PASANG BARU\", \"PERUBAHAN TARIF\", atau \"PERUBAHAN DAYA\". Jika tidak jelas, null.\n- \"bulan_tahun_agenda\": tanggal agenda/permohonan dengan format 6 digit YYMMDD (contoh: 29 Agustus 2025 menjadi \"250829\"). Jika tidak ada tanggal yang jelas, null.\n\n## DATA IDENTITAS DISAMARKAN\n- Demi keamanan data pelanggan, identitas pada teks di bawah SUDAH DISAMARKAN sebelum sampai ke kamu, memakai token seperti [IDPEL], [NO_AGENDA], [NIK_NPWP], [NAMA], [ALAMAT], [TTL], [TELEPON], [EMAIL], [ANGKA]. Token berarti datanya ada di dokumen asli tetapi disembunyikan.\n- Tugasmu hanya mengklasifikasikan jenis dokumen (kategori_ditemukan, dll_detail), serta mengisi jenis_transaksi dan bulan_tahun_agenda jika ada.\n- Isi \"idpel\", \"nama_pelanggan\", dan \"no_agenda\" dengan null. Jangan menebak atau menyalin token. Sistem mengisinya sendiri secara lokal.\n- Token [NIK_NPWP] di samping label NIK/Nama/Tempat-Tgl Lahir/Alamat menandakan dokumen identitas (KTP) atau NPWP. Gunakan itu sebagai petunjuk jenis dokumen.\n\n## FORMAT OUTPUT\nBalas HANYA dengan JSON valid, tanpa teks pembuka/penutup, tanpa markdown code fence, persis format berikut:\n\n{\n  \"idpel\": string atau null,\n  \"nama_pelanggan\": string atau null,\n  \"no_agenda\": string atau null,\n  \"jenis_transaksi\": string atau null,\n  \"bulan_tahun_agenda\": string atau null,\n  \"kategori_ditemukan\": [array string, isi dari 17 kategori di atas yang cocok],\n  \"dll_detail\": [array string, nama dokumen yang tidak cocok kategori manapun]\n}\n\nTEKS DOKUMEN (hasil ekstraksi):\n{{ String($json.text || '').slice(0, 30000) }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [2208, 752],
+      "id": "",
+      "name": "AI Agent",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "model": "openrouter/free",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [1824, 1024],
+      "id": "",
+      "name": "OpenRouter Chat Model",
+      "credentials": {
+        "openRouterApi": {
+          "id": "74xUuO4llqfbU6dy",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const dalam = $('Cari folder dalam').first().json;\nconst box = $('Cari folder box').first().json;\nreturn [{ json: { id: dalam.id || box.id } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 688],
+      "id": "",
+      "name": "Tentukan folder induk"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-image",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [2080, 960],
+      "id": "",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Cari folder box": {
+      "main": [
+        [
+          {
+            "node": "Cari folder dalam",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cari folder dalam": {
+      "main": [
+        [
+          {
+            "node": "Tentukan folder induk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Cari folder box",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cari folder pelanggan": {
+      "main": [
+        [
+          {
+            "node": "Urutkan folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gabung teks": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ringkasan selesai": {
+      "main": [
+        [
+          {
+            "node": "Notifikasi Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Urutkan folder": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR - Hapus file sementara": {
+      "main": [
+        [
+          {
+            "node": "Gabung teks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR - Ambil teks": {
+      "main": [
+        [
+          {
+            "node": "OCR - Hapus file sementara",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR - Salin jadi Google Doc": {
+      "main": [
+        [
+          {
+            "node": "OCR - Ambil teks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tulis ke Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Output": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search files and folders1": {
+      "main": [
+        [
+          {
+            "node": "OCR - Salin jadi Google Doc",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Ringkasan selesai",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Search files and folders1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Tulis ke Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [[]]
+    },
+    "Tentukan folder induk": {
+      "main": [
+        [
+          {
+            "node": "Cari folder pelanggan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "timeSavedMode": "fixed",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": ""
+  },
+  "id": "",
+  "tags": []
+}
